@@ -15,7 +15,7 @@ public class UsersResource {
 
     @GET @Path("me")
     public Response me(@HeaderParam("Authorization") String authorization) {
-        return currentUser(authorization).<Response>map(user -> Response.ok(UserView.from(user)).build()).orElseGet(this::unauthorized);
+        return currentUser(authorization).<Response>map(user -> Response.ok(UserView.from(user)).header("Cache-Control", "no-store").build()).orElseGet(this::unauthorized);
     }
 
     @PUT @Path("me")

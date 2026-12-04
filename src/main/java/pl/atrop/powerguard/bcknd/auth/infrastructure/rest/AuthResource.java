@@ -31,7 +31,7 @@ public class AuthResource {
         return loginUseCase.execute(command)
                 .<Response>map(user -> Response.ok(new LoginResponse(
                         true, user.id(), user.username(), user.firstname(), user.lastname(), user.email(), user.phone(),
-                        user.role().name(), user.siteIds(), user.token())).build())
+                        user.role().name(), user.siteIds(), user.token())).header("Cache-Control", "no-store").build())
                 .orElseGet(() -> Response.status(Response.Status.UNAUTHORIZED)
                         .entity(new AuthErrorResponse("Invalid username or password.")).build());
     }
@@ -41,7 +41,7 @@ public class AuthResource {
     /** Public status intentionally exposes only whether guest access is enabled. */
     @jakarta.ws.rs.GET @Path("installation-auto-login")
     public Response installationAutoLoginStatus() {
-        return Response.ok(java.util.Map.of("enabled", autoLogin.configuredUserId().isPresent())).build();
+        return Response.ok(java.util.Map.of("enabled", autoLogin.configuredUserId().isPresent())).header("Cache-Control", "no-store").build();
     }
 
     /** Shared, passwordless default session: requires explicit administrator configuration. */
@@ -52,7 +52,7 @@ public class AuthResource {
         if (account.isEmpty()) return Response.status(401).entity(new AuthErrorResponse("Automatic login unavailable.")).build();
         UserAccount u = account.get();
         return Response.ok(new LoginResponse(true, u.id(), u.username(), u.firstname(), u.lastname(),
-                u.email(), u.phone(), u.role().name(), u.siteIds(), tokens.issue(u.id()))).build();
+                u.email(), u.phone(), u.role().name(), u.siteIds(), tokens.issueAutomatic(u.id()))).header("Cache-Control", "no-store").build();
     }
 
     @jakarta.ws.rs.GET @Path("installation-auto-login/configuration")
@@ -60,7 +60,7 @@ public class AuthResource {
         var actor = bearerToken(authorization).flatMap(tokens::resolve).flatMap(users::findById).filter(UserAccount::enabled);
         if (actor.isEmpty()) return Response.status(401).build();
         if (actor.get().role() != UserRole.ADMIN && actor.get().role() != UserRole.SERVICE) return Response.status(403).build();
-        return Response.ok(java.util.Map.of("userId", autoLogin.configuredUserId().orElse(0L))).build();
+        return Response.ok(java.util.Map.of("userId", autoLogin.configuredUserId().orElse(0L))).header("Cache-Control", "no-store").build();
     }
 
     public record InstallationAutoLoginRequest(Long userId) { }
@@ -79,8 +79,9 @@ public class AuthResource {
                 return Response.status(400).entity(new AuthErrorResponse("Select an enabled account.")).build();
         }
         autoLogin.configure(request.userId());
+        tokens.revokeAutomaticSessions();
         return Response.ok(java.util.Map.of("enabled", request.userId() != null,
-                "userId", request.userId() == null ? 0 : request.userId())).build();
+                "userId", request.userId() == null ? 0 : request.userId())).header("Cache-Control", "no-store").build();
     }
 
     @POST
@@ -90,29 +91,19 @@ public class AuthResource {
         return Response.noContent().build();
     }
 
-    /** Authenticated users may enable automatic login only for their own account. */
+    /** Legacy per-browser auto-login is superseded by installation-wide policy. */
     public record DeviceProvisionRequest(Long userId) { }
 
     @POST @Path("trusted-device/provision")
     public Response provisionDevice(@HeaderParam("Authorization") String authorization, DeviceProvisionRequest request) {
-        java.util.Optional<UserAccount> actor = bearerToken(authorization).flatMap(tokens::resolve).flatMap(users::findById).filter(UserAccount::enabled);
-        if (actor.isEmpty()) return Response.status(401).entity(new AuthErrorResponse("Authentication required.")).build();
-        if (request == null || request.userId() == null || !request.userId().equals(actor.get().id())) return Response.status(403).entity(new AuthErrorResponse("Only your own account may be provisioned.")).build();
-        java.util.Optional<UserAccount> target = users.findById(request.userId());
-        if (target.isEmpty() || !target.get().enabled()) {
-            return Response.status(400).entity(new AuthErrorResponse("Active account required.")).build();
-        }
-        return Response.ok(java.util.Map.of("deviceToken", devices.register(target.get()))).build();
+        return Response.status(Response.Status.GONE).entity(new AuthErrorResponse("Per-device automatic login is disabled. Use installation-wide settings.")).build();
     }
 
     public record DeviceRequest(String deviceToken) { }
 
     @POST @Path("trusted-device/exchange")
     public Response exchangeDevice(DeviceRequest request) {
-        java.util.Optional<UserAccount> user = devices.exchange(request == null ? null : request.deviceToken()).flatMap(users::findById);
-        if (user.isEmpty()) return Response.status(401).entity(new AuthErrorResponse("Device authorization expired or revoked.")).build();
-        UserAccount u = user.get();
-        return Response.ok(new LoginResponse(true, u.id(), u.username(), u.firstname(), u.lastname(), u.email(), u.phone(), u.role().name(), u.siteIds(), tokens.issue(u.id()))).build();
+        return Response.status(Response.Status.GONE).entity(new AuthErrorResponse("Per-device automatic login is disabled.")).build();
     }
 
     @POST @Path("trusted-device/revoke")
